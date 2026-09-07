@@ -26,6 +26,8 @@ This project simulates a small e-commerce database and performs data analysis us
    pip install -r requirements.txt
 4. Run:
    python main.py
+or
+URL: https://python-db-sql-project.onrender.com
 
 ## 👨‍💻 Author
 Dott. Rossi Riccardo
