@@ -1,2 +1,4 @@
-pandas
-psycopg2
+   flask
+   psycopg2-binary
+   pandas
+   gunicorn
