@@ -19,42 +19,43 @@ Variabili d'ambiente attese:
                  il plugin Postgres.
 ------------------------------------------------------------
 """
+import json
 import os
 
 import pandas as pd
 import psycopg2
-from flask import Flask
+from flask import Flask, abort, jsonify
 
 app = Flask(__name__)
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
 QUERIES = [
-    ("Utenti per paese", """
+    ("users-by-country", "Utenti per paese", """
         SELECT country, COUNT(*) AS total_users
         FROM users
         GROUP BY country
         ORDER BY total_users DESC;
     """),
-    ("Vendite totali", """
+    ("total-sales", "Vendite totali", """
         SELECT SUM(total_amount) AS total_sales
         FROM orders;
     """),
-    ("Spesa per utente", """
+    ("spend-per-user", "Spesa per utente", """
         SELECT u.name, SUM(o.total_amount) AS total_spent
         FROM users u
         JOIN orders o ON u.user_id = o.user_id
         GROUP BY u.name
         ORDER BY total_spent DESC;
     """),
-    ("Prodotti più venduti", """
+    ("top-products", "Prodotti più venduti", """
         SELECT p.product_name, SUM(oi.quantity) AS total_sold
         FROM order_items oi
         JOIN products p ON oi.product_id = p.product_id
         GROUP BY p.product_name
         ORDER BY total_sold DESC;
     """),
-    ("Top cliente", """
+    ("top-customer", "Top cliente", """
         SELECT u.name, SUM(o.total_amount) AS total_spent
         FROM users u
         JOIN orders o ON u.user_id = o.user_id
@@ -62,20 +63,20 @@ QUERIES = [
         ORDER BY total_spent DESC
         LIMIT 1;
     """),
-    ("Vendite mensili", """
+    ("monthly-sales", "Vendite mensili", """
         SELECT DATE_TRUNC('month', order_date) AS month,
                SUM(total_amount) AS revenue
         FROM orders
         GROUP BY month
         ORDER BY month;
     """),
-    ("Clienti ricorrenti (più di 1 ordine)", """
+    ("repeat-customers", "Clienti ricorrenti (più di 1 ordine)", """
         SELECT user_id, COUNT(order_id) AS num_orders
         FROM orders
         GROUP BY user_id
         HAVING COUNT(order_id) > 1;
     """),
-    ("Ranking clienti per spesa", """
+    ("customer-ranking", "Ranking clienti per spesa", """
         SELECT u.name,
                SUM(o.total_amount) AS total_spent,
                RANK() OVER (ORDER BY SUM(o.total_amount) DESC) AS ranking
@@ -150,13 +151,48 @@ def dashboard():
     conn = get_connection()
 
     cards_html = []
-    for title, sql_query in QUERIES:
+    for _slug, title, sql_query in QUERIES:
         df = pd.read_sql(sql_query, conn)
         table_html = df.to_html(index=False, border=0, na_rep="-")
         cards_html.append(CARD_TEMPLATE.format(title=title, table=table_html))
 
     conn.close()
     return PAGE_TEMPLATE.format(cards="\n".join(cards_html))
+
+
+def query_to_records(conn, sql_query):
+    """Esegue una query e restituisce le righe come lista di dizionari
+    pronti per il JSON (date in formato ISO, numeri come float/int)."""
+    df = pd.read_sql(sql_query, conn)
+    return json.loads(df.to_json(orient="records", date_format="iso"))
+
+
+@app.route("/api/report")
+def api_report():
+    """Tutte le analisi in un unico JSON: { slug: {title, rows} }."""
+    ensure_schema_and_data()
+    conn = get_connection()
+    try:
+        return jsonify({
+            slug: {"title": title, "rows": query_to_records(conn, sql_query)}
+            for slug, title, sql_query in QUERIES
+        })
+    finally:
+        conn.close()
+
+
+@app.route("/api/report/<slug>")
+def api_report_single(slug):
+    """Una singola analisi, es. /api/report/top-products."""
+    match = next((q for q in QUERIES if q[0] == slug), None)
+    if match is None:
+        abort(404, description=f"Analisi '{slug}' non trovata. Disponibili: {[q[0] for q in QUERIES]}")
+    ensure_schema_and_data()
+    conn = get_connection()
+    try:
+        return jsonify({"title": match[1], "rows": query_to_records(conn, match[2])})
+    finally:
+        conn.close()
 
 
 @app.route("/health")
